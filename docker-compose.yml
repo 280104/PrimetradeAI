@@ -1,0 +1,83 @@
+version: '3.9'
+
+services:
+  # ── MongoDB ─────────────────────────────────────────────────
+  mongo:
+    image: mongo:7.0
+    container_name: taskmanager_mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: rootpassword
+      MONGO_INITDB_DATABASE: taskmanager
+    ports:
+      - '27017:27017'
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - taskmanager_net
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis (optional caching) ─────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: taskmanager_redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    networks:
+      - taskmanager_net
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Backend API ──────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      target: production
+    container_name: taskmanager_backend
+    restart: unless-stopped
+    env_file: ./backend/.env
+    environment:
+      - MONGODB_URI=mongodb://root:rootpassword@mongo:27017/taskmanager?authSource=admin
+      - REDIS_URL=redis://redis:6379
+    ports:
+      - '5000:5000'
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend/logs:/app/logs
+    networks:
+      - taskmanager_net
+
+  # ── Frontend ─────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+    container_name: taskmanager_frontend
+    restart: unless-stopped
+    environment:
+      - VITE_API_URL=http://localhost:5000
+    ports:
+      - '3000:80'
+    depends_on:
+      - backend
+    networks:
+      - taskmanager_net
+
+volumes:
+  mongo_data:
+
+networks:
+  taskmanager_net:
+    driver: bridge
